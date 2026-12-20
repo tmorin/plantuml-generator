@@ -153,7 +153,7 @@ mod tests {
     use serial_test::serial;
     use std::hint::black_box;
     use std::sync::Arc;
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
 
     // -----------------------------------------------------------------------
     // Helpers shared across tests
@@ -269,49 +269,70 @@ mod tests {
     /// CI-stable assertion; efficiency is logged for informational purposes.
     ///
     /// The test uses purely CPU-bound tasks with no I/O or sleeping so that
-    /// the measurement is stable.  Run with `#[serial]` to minimise CPU
-    /// contention from concurrent tests.
+    /// the measurement is stable.  `#[serial]` only keeps it apart from other
+    /// `#[serial]` tests: unrelated tests (e.g. ones spawning Inkscape) may
+    /// still compete for the CPU.  To keep that noise from failing the test,
+    /// the workload is sized to take a few hundred milliseconds and the
+    /// measurement is repeated up to `MAX_ATTEMPTS` times, keeping the best
+    /// speedup.  A pool that serialises execution never reaches 1.2×, so it
+    /// still fails.
     #[test]
     #[serial]
     fn test_cpu_utilization_acceptable() {
         const TASK_COUNT: usize = 32;
-        const ITERATIONS: u32 = 100_000;
+        const ITERATIONS: u32 = 1_000_000;
         const THREAD_COUNT: usize = 4;
+        const MAX_ATTEMPTS: usize = 5;
+        const MIN_SPEEDUP: f64 = 1.2;
 
-        // --- sequential baseline ---
-        let seq_start = Instant::now();
-        for i in 0..TASK_COUNT {
-            let task = CpuTask {
-                id: i,
-                iterations: ITERATIONS,
-            };
-            task.execute().expect("sequential task failed");
-        }
-        let seq_elapsed = seq_start.elapsed();
-
-        // --- parallel execution ---
         let pool = ThreadPool::new(Config::new(THREAD_COUNT));
-        let par_start = Instant::now();
-        pool.execute(make_cpu_tasks(TASK_COUNT, ITERATIONS))
-            .expect("parallel pool failed");
-        let par_elapsed = par_start.elapsed();
+        let mut best: Option<(f64, Duration, Duration)> = None;
+        for _ in 0..MAX_ATTEMPTS {
+            // --- sequential baseline ---
+            let seq_start = Instant::now();
+            for i in 0..TASK_COUNT {
+                let task = CpuTask {
+                    id: i,
+                    iterations: ITERATIONS,
+                };
+                task.execute().expect("sequential task failed");
+            }
+            let seq_elapsed = seq_start.elapsed();
 
-        // Wall-clock speedup = T_seq / T_par.  A value > 1 confirms real
-        // parallelism.  The design target (80% efficiency) implies a speedup
-        // of 0.80 × thread_count = 3.2× on a machine with ≥ 4 cores.  On
+            // --- parallel execution ---
+            let par_start = Instant::now();
+            pool.execute(make_cpu_tasks(TASK_COUNT, ITERATIONS))
+                .expect("parallel pool failed");
+            let par_elapsed = par_start.elapsed();
+
+            // Wall-clock speedup = T_seq / T_par.  A value > 1 confirms real
+            // parallelism.
+            let speedup = seq_elapsed.as_secs_f64() / par_elapsed.as_secs_f64().max(f64::EPSILON);
+            if best.is_none_or(|(b, _, _)| speedup > b) {
+                best = Some((speedup, seq_elapsed, par_elapsed));
+            }
+            if speedup >= MIN_SPEEDUP {
+                break;
+            }
+        }
+        let (speedup, seq_elapsed, par_elapsed) = best.expect("at least one attempt");
+
+        // The design target (80% efficiency) implies a speedup of
+        // 0.80 × thread_count = 3.2× on a machine with ≥ 4 cores.  On
         // constrained CI runners (e.g. 2 cores running 4 threads), the
         // achievable speedup is capped near 2× due to hardware concurrency;
         // we therefore assert ≥ 1.2× which still fails if the pool has
         // accidentally serialised execution (speedup ≈ 1.0×).
-        let speedup = seq_elapsed.as_secs_f64() / par_elapsed.as_secs_f64().max(f64::EPSILON);
         let efficiency = speedup / THREAD_COUNT as f64;
 
         assert!(
-            speedup >= 1.2,
-            "Wall-clock speedup {:.2}× is below the 1.2× CI threshold \
+            speedup >= MIN_SPEEDUP,
+            "Best wall-clock speedup over {} attempts {:.2}× is below the {:.1}× CI threshold \
              (design target: >80% parallel efficiency ≈ {:.1}× speedup). \
              seq={:.3?} par={:.3?} threads={}",
+            MAX_ATTEMPTS,
             speedup,
+            MIN_SPEEDUP,
             0.8 * THREAD_COUNT as f64,
             seq_elapsed,
             par_elapsed,

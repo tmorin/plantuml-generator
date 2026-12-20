@@ -2,6 +2,7 @@ use std::io;
 use std::io::Write;
 use std::path::Path;
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::Result;
 use image::imageops::FilterType;
@@ -13,6 +14,22 @@ use crate::cmd::library::manifest::icon::Icon;
 use crate::cmd::library::manifest::item::Item;
 use crate::cmd::library::manifest::library::Library;
 use crate::utils::{create_parent_directory, delete_file};
+
+/// Counter used to give each Inkscape run its own application ID.
+static INKSCAPE_RUN_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Return a tag that is unique per Inkscape run within this machine.
+///
+/// Inkscape registers itself on D-Bus as `org.inkscape.Inkscape`. When several
+/// instances start at the same time they compete for that name, and Inkscape
+/// can abort with `Gio::DBus::Error`. `--app-id-tag` makes each instance
+/// register `org.inkscape.Inkscape.<tag>` instead, so parallel runs do not
+/// interfere. The tag must be a valid D-Bus name element: it starts with a
+/// letter and only holds letters, digits and underscores.
+fn next_inkscape_app_id_tag() -> String {
+    let run = INKSCAPE_RUN_COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("plantuml_generator_{}_{}", std::process::id(), run)
+}
 
 pub struct ItemIconTask {
     /// The URN of the Item.
@@ -64,6 +81,7 @@ impl ItemIconTask {
 
         // generate the icon
         let output = Command::new(&self.inkscape_binary)
+            .arg(format!("--app-id-tag={}", next_inkscape_app_id_tag()))
             .arg(&self.full_source_image)
             .arg(format!("--export-filename={}", self.full_destination_image))
             .arg(format!("--export-height={}", self.destination_icon_height))
@@ -176,6 +194,17 @@ mod test {
     use crate::cmd::library::generate::config::Config;
 
     use super::*;
+
+    #[test]
+    fn test_inkscape_app_id_tag_is_unique_and_valid() {
+        let first = next_inkscape_app_id_tag();
+        let second = next_inkscape_app_id_tag();
+        assert_ne!(first, second);
+        for tag in [first, second] {
+            assert!(tag.starts_with(|c: char| c.is_ascii_alphabetic()));
+            assert!(tag.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
+        }
+    }
 
     #[test]
     fn test_create_resources_with_inkscape() {
