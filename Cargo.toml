@@ -40,7 +40,7 @@ serde_json = { version = "1" }
 serde_yaml_ok = { version = "0.9" }
 schemars = { version = "1" }
 tera = { version = "2", features = ["glob_fs"] }
-zip = { version = "8" }
+zip = { version = "9" }
 
 [dev-dependencies]
 criterion = { version = "0.8", features = ["html_reports"] }

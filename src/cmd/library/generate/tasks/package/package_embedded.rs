@@ -171,46 +171,45 @@ mod test {
 
     use super::*;
 
-    fn write_fixture_file(name: &str) {
-        let path_as_string = format!(
-            "target/tests/package_embedded_generator/package_urn/{}.txt",
-            name
-        );
+    /// Each test uses its own output directory so tests can run in parallel.
+    fn fixture_path(output_directory: &str, name: &str) -> String {
+        format!("{}/package_urn/{}.txt", output_directory, name)
+    }
+
+    fn write_fixture_file(output_directory: &str, name: &str) {
+        let path_as_string = fixture_path(output_directory, name);
         let path = Path::new(path_as_string.as_str());
         create_parent_directory(path).unwrap();
         let mut file = File::create(path).unwrap();
         file.write_all(name.as_bytes()).unwrap();
     }
 
+    fn write_fixture_files(output_directory: &str) {
+        delete_file_or_directory(output_directory.as_ref()).unwrap();
+        write_fixture_file(output_directory, "library_bootstrap_file");
+        write_fixture_file(output_directory, "package_bootstrap_file");
+        write_fixture_file(output_directory, "package_item_file_a");
+        write_fixture_file(output_directory, "package_item_file_b");
+    }
+
     #[test]
     fn test_template_with_single() {
         let tera = &create_tera(TEMPLATES.to_vec(), None).unwrap();
+        let output_directory = "target/tests/package_embedded_generator/single";
         let task = PackageEmbeddedTask {
             mode: EmbeddedMode::Single,
             package_urn: "package_urn".to_string(),
-            library_bootstrap_file: Some(
-                "target/tests/package_embedded_generator/package_urn/library_bootstrap_file.txt"
-                    .to_string(),
-            ),
-            package_bootstrap_file: Some(
-                "target/tests/package_embedded_generator/package_urn/package_bootstrap_file.txt"
-                    .to_string(),
-            ),
+            library_bootstrap_file: Some(fixture_path(output_directory, "library_bootstrap_file")),
+            package_bootstrap_file: Some(fixture_path(output_directory, "package_bootstrap_file")),
             package_item_files: vec![
-                "target/tests/package_embedded_generator/package_urn/package_item_file_a.txt"
-                    .to_string(),
-                "target/tests/package_embedded_generator/package_urn/package_item_file_b.txt"
-                    .to_string(),
+                fixture_path(output_directory, "package_item_file_a"),
+                fixture_path(output_directory, "package_item_file_b"),
             ],
-            output_directory: "target/tests/package_embedded_generator".to_string(),
+            output_directory: output_directory.to_string(),
             template: get_default_template_package_embedded(),
         };
 
-        delete_file_or_directory(task.output_directory.as_ref()).unwrap();
-        write_fixture_file("library_bootstrap_file");
-        write_fixture_file("package_bootstrap_file");
-        write_fixture_file("package_item_file_a");
-        write_fixture_file("package_item_file_b");
+        write_fixture_files(output_directory);
 
         task.cleanup(&[CleanupScope::All]).unwrap();
         task.render_composed_templates(tera).unwrap();
@@ -226,29 +225,21 @@ mod test {
     #[test]
     fn test_template_with_full() {
         let tera = &create_tera(TEMPLATES.to_vec(), None).unwrap();
+        let output_directory = "target/tests/package_embedded_generator/full";
         let task = PackageEmbeddedTask {
             mode: EmbeddedMode::Full,
             package_urn: "package_urn".to_string(),
             library_bootstrap_file: None,
-            package_bootstrap_file: Some(
-                "target/tests/package_embedded_generator/package_urn/package_bootstrap_file.txt"
-                    .to_string(),
-            ),
+            package_bootstrap_file: Some(fixture_path(output_directory, "package_bootstrap_file")),
             package_item_files: vec![
-                "target/tests/package_embedded_generator/package_urn/package_item_file_a.txt"
-                    .to_string(),
-                "target/tests/package_embedded_generator/package_urn/package_item_file_b.txt"
-                    .to_string(),
+                fixture_path(output_directory, "package_item_file_a"),
+                fixture_path(output_directory, "package_item_file_b"),
             ],
-            output_directory: "target/tests/package_embedded_generator".to_string(),
+            output_directory: output_directory.to_string(),
             template: get_default_template_package_embedded(),
         };
 
-        delete_file_or_directory(task.output_directory.as_ref()).unwrap();
-        write_fixture_file("library_bootstrap_file");
-        write_fixture_file("package_bootstrap_file");
-        write_fixture_file("package_item_file_a");
-        write_fixture_file("package_item_file_b");
+        write_fixture_files(output_directory);
 
         task.cleanup(&[CleanupScope::All]).unwrap();
         task.render_composed_templates(tera).unwrap();

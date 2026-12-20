@@ -2,18 +2,9 @@
 use std::path::PathBuf;
 
 /// Helper to get the binary path
+///
+/// Cargo sets `CARGO_BIN_EXE_<name>` when building integration tests, so this
+/// does not depend on where Cargo places the test executables.
 pub fn get_binary_path() -> PathBuf {
-    let mut path = std::env::current_exe()
-        .expect("Failed to get current executable path")
-        .parent()
-        .expect("Failed to get parent directory")
-        .parent()
-        .expect("Failed to get parent directory")
-        .to_path_buf();
-
-    path.push(format!(
-        "plantuml-generator{}",
-        std::env::consts::EXE_SUFFIX
-    ));
-    path
+    PathBuf::from(env!("CARGO_BIN_EXE_plantuml-generator"))
 }
